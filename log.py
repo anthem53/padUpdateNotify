@@ -9,13 +9,13 @@ def currentThread():
     return "["+threading.currentThread().getName()+"]"
 
 def info(content):
-    print(currentTime()  + currentThread()+ "[INFO] " + content)
+    print(f"{currentTime()}{currentThread()}[INFO] {content}")
 
 def debug(content):
-    print(currentTime() + currentThread()+ "[DEBUG] "  + content)
+    print(f"{currentTime()}{currentThread()}[DEBUG] {content}")
 
 def error(content):
-    print(currentTime() + currentThread()+ "[ERROR] "  + content)
+    print(f"{currentTime()}{currentThread()}[ERROR] {content}")
 
 def write(content):
     print(currentTime() , currentThread(), "[WRITE] ",currentThread(),content)

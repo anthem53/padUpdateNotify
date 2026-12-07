@@ -1,8 +1,7 @@
-# https://pad.neocyon.com/W/notice/list.aspx
-
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
+from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
 
 # Chrome driver 자동 업데이트
 from webdriver_manager.chrome import ChromeDriverManager 
@@ -17,12 +16,16 @@ from selenium_stealth import stealth
 
 import time
 import log
+from contextlib import contextmanager
+
+PAGE_LOAD_TIMEOUT_SECONDS = 30
+CONTENT_TIMEOUT_SECONDS = 10
 
 # 전역으로 변수 선언.
 driver = None
 
 # 셀레니움 드라이브 초기화
-def init_driver(): 
+def init_driver(*, network_logging=False):
     driver = None
     # 브라우저 꺼짐 방지
     chrome_options = Options()
@@ -38,14 +41,26 @@ def init_driver():
     chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
     chrome_options.add_experimental_option('useAutomationExtension', False)
 
-    service = Service(excutable_path=ChromeDriverManager().install()) 
+    if network_logging:
+        chrome_options.set_capability("goog:loggingPrefs", {"performance": "ALL"})
+
+    service = Service(executable_path=ChromeDriverManager().install())
     driver = webdriver.Chrome(service=service, options = chrome_options)
-    
+    try:
+        driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT_SECONDS)
+    except Exception:
+        _quit_after_failure(driver)
+        raise
+
     return driver
 
 # 이동하려는 해당 웹페이지 주소 할당
 def move(driver, url):
-    driver.get(url)
+    try:
+        driver.get(url)
+    except TimeoutException as error:
+        log.error(f"페이지 이동 시간 초과 ({PAGE_LOAD_TIMEOUT_SECONDS}초), 요청 URL: {url}, 오류: {error.msg}")
+        raise
     
 #뒤로가기 
 def back(driver):
@@ -61,7 +76,6 @@ def forward(driver):
 
 # 주어진 xpath에 해당하는 요소 가져옴.
 def getElementByXpath(driver, xpath):
-    # '''//*[@id="list"]/tbody'''
     elem = driver.find_element(By.XPATH,xpath)
     return elem
     
@@ -81,8 +95,19 @@ def getDriverPageSource(driver):
 
 # 해당 시간 기다림.
 def waitTag(driver, tagName):
-    WebDriverWait(driver, timeout=10).until(EC.presence_of_element_located((By.TAG_NAME, tagName)))
+    wait_for_content(driver, EC.presence_of_element_located((By.TAG_NAME, tagName)), stage=f"{tagName} 요소 대기")
     time.sleep(1)
+
+
+def wait_for_content(driver, condition, *, stage, url=None, timeout=CONTENT_TIMEOUT_SECONDS):
+    """페이지별 준비 조건을 기다리고 조건이 반환한 값을 돌려준다."""
+    try:
+        return WebDriverWait(
+            driver, timeout, ignored_exceptions=(StaleElementReferenceException,)
+        ).until(condition)
+    except TimeoutException as error:
+        log.error(f"{stage} 시간 초과 ({timeout}초), 요청 URL: {url or '미지정'}, 오류: {error.msg}")
+        raise
 
 # 정말 고정된 초 동안 기다림. driver는 사용하지 않으나 다른 함수와 동일한 매개변수 구조를 위해 삽입.
 def waitSecond(driver, second):
@@ -91,39 +116,34 @@ def waitSecond(driver, second):
 # 해당 크롤링 드라이버 종료. 크롤링 로직 종료시 반드시 호출 해야함.
 def quit(driver):
     driver.quit()
-    
+
+
+def _quit_after_failure(driver):
+    try:
+        quit(driver)
+    except Exception as error:
+        log.error(f"크롤링 실패 후 브라우저 종료 중 오류: {error}")
+
+
+@contextmanager
+def driver_session(*, network_logging=False):
+    """수집이 끝나면 드라이버를 종료하고 수집 실패의 원인을 보존한다."""
+    session = init_driver(network_logging=network_logging)
+    try:
+        yield session
+    except BaseException:
+        _quit_after_failure(session)
+        raise
+    else:
+        quit(session)
+
+
 def crawlTest():
     log.info("Crawling 연결 테스트 시작 합니다.")
-    try :
-        test_driver = init_driver()
-        quit(test_driver)
+    try:
+        with driver_session():
+            pass
         log.info("Crawling 연결이 정상적입니다.")
-    except Exception as e :
-        log.error("Crawling 연결 실패 하였습니다.")
-        raise e   
-
-
-#driver.get("http://naver.com")
-
-
-if __name__ == "__main__":
-    
-    
-    log.info("start")
-    init_driver();
-    url = "https://pad.neocyon.com/W/notice/list.aspx"
-    log.info("Move")
-    move(url)
-    
-    log.info("Waiting")
-    WebDriverWait(driver, timeout=10).until(EC.presence_of_element_located((By.TAG_NAME, 'tbody')))
-    
-   # time.sleep(5)
-    log.info("crawling End")
-    log.info("Result :")
-    elements = driver.find_elements(By.TAG_NAME, 'tr')
-    for e in elements:
-        print(e.text)
-        print()
-    
-    
+    except Exception as error:
+        log.error(f"Crawling 연결 실패, 오류: {error}")
+        raise

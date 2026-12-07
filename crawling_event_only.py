@@ -1,4 +1,5 @@
 import crawling as cr
+from crawling_event import load_event_body_html, load_event_items
 import log
 from bs4 import BeautifulSoup
 import re
@@ -10,59 +11,44 @@ EVENT_URL  = "https://pad.neocyon.com/W/event/list.aspx"
 
 # returnValue = [title] + [targetUrl] + [startDATE] [endDate] +[updateDate] + [resultCode]
 def crawling(exceptionWordList:list = [] ,isDebug = False):
-    driver_instance = cr.init_driver()
-    cr.move(driver_instance, EVENT_URL)
-    cr.waitSecond(driver_instance, 3)
-    log.info("Event Crawling Start")
-    elements = cr.getElementsByTagName(driver_instance, "li")
-    targetUrls = []
-    for e in elements:
-        if ("[이벤트]" in e.text) :
-            if isDebug :
-                print(e.text)
-            title,rawDate = e.text.split("\n")
-            title = title.replace("[이벤트]", "").strip()
-            update_date = datetime.datetime.strptime(rawDate.replace("등록일", "").strip(), "%Y-%m-%d").date()
-            targetUrl = cr.getChildElmentByTagName(e,"a")[0].get_attribute('href')
-            targetUrls.append((title,update_date,targetUrl))
-        
-    result = []
-    for title,update_date ,targetUrl in targetUrls:
+    with cr.driver_session() as driver_instance:
+        log.info("Event Crawling Start")
+        target_urls = load_event_items(driver_instance, EVENT_URL, isDebug)
+        target_urls = [(title, datetime.datetime.strptime(date, "%Y-%m-%d").date(), url) for title, date, url in target_urls]
+        result = []
+        for title,update_date ,targetUrl in target_urls:
+            if isDebug == True:
+                print(title)
+                log.info("%s page info" % (targetUrl))
+            if (targetUrl == 'https://pad.neocyon.com/W/event/view.aspx?id=2300') :
+                print("TARGET")
+
+            isExcept = False
+            for exceptionWord in exceptionWordList:
+                if exceptionWord in title:
+                    isExcept = True
+                    break
+                else:pass
+
+            if isExcept == True:
+                continue
+
+            result.append(execute_crawl(driver_instance,title,update_date,targetUrl))
+
+            if isDebug == True:
+                log.info("Page '%s' Done" % (title))
+
+
         if isDebug == True:
-            print(title)
-            log.info("%s page info" % (targetUrl))
-        if (targetUrl == 'https://pad.neocyon.com/W/event/view.aspx?id=2300') :
-            print("TARGET")
-            
-        isExcept = False
-        for exceptionWord in exceptionWordList:
-            if exceptionWord in title:
-                isExcept = True 
-                break
-            else:pass
-            
-        if isExcept == True:
-            continue
-            
-        result.append(execute_crawl(driver_instance,title,update_date,targetUrl))
-            
-        if isDebug == True:
-            log.info("Page '%s' Done" % (title))
-            
-        
-    if isDebug == True:
-        for elem in result:
-            print(elem)
-    
+            for elem in result:
+                print(elem)
+
     log.info("Event Crawling End")
-    cr.quit(driver_instance)
     return result
 
 #실제 crawl 하는 부분. 
 def execute_crawl(driver_instance,title,update_date,targetUrl):
-    cr.move(driver_instance, targetUrl)
-    cr.waitSecond(driver_instance, 3)
-    soup = BeautifulSoup(cr.getDriverPageSource(driver_instance),'html.parser')
+    soup = BeautifulSoup(load_event_body_html(driver_instance, targetUrl), 'html.parser')
     soupStringList = soup.text.split('\n')
     p1 = re.compile('[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]')
     p2 = re.compile('[0-9][0-9]/[0-9][0-9]')
@@ -110,23 +96,9 @@ def find_event_period(periodInfo):
     return [startDate,endDate]
 
 def __crawlingEventTest__():
-    driver_instance = cr.init_driver()
-    cr.move(driver_instance, EVENT_URL)
-    cr.waitSecond(driver_instance, 3)
-    log.info("Event Crawling Start")
-    elements = cr.getElementsByTagName(driver_instance, "li")
-    targetUrls = []
-    for e in elements:
-        if ("[이벤트]" in e.text) :
-            name,rawDate = e.text.split("\n")
-            name = name.replace("[이벤트]", "")
-            update_date = rawDate.replace("등록일","")
-            link = cr.getChildElmentByTagName(e,"a")[0].get_attribute('href')
-            targetUrls.append((name,update_date,link))
-            
-    print(targetUrls)
-    cr.quit(driver_instance)
-    
+    with cr.driver_session() as driver_instance:
+        print(load_event_items(driver_instance, EVENT_URL))
+
 if __name__ == "__main__":
     testdict = dict()
     #testdict["퍼즐앤드래곤 대감사제"] = "2024-12-24"

@@ -75,7 +75,7 @@ def generate_custom_message(content:str):
     return MIMEText(content)
 
 # message is MIMEText type
-def sendEmail(message:MIMEText,title):
+def sendEmail(message:MIMEText,title='기본 메일 제목'):
     configInfo = dict()
     f= open("mail.config",'r')
     while True:

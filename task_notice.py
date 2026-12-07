@@ -8,9 +8,11 @@ import telegram_notify as tn
 MONGO_DB_CONNECTION_NAME = 'TASK_NOTIFY'
 
 def notify_job(is_debug = False):
+    db_initialized = False
     try:
         log.info("공지 메일 발송 이벤트가 시작 되었습니다.")
         db_notice.init()
+        db_initialized = True
         rawDatas = crawling_notice.crawling(is_debug);
         newDatas = db_notice.getNewDatas(rawDatas)
         if (len(newDatas) > 0 ):
@@ -23,15 +25,26 @@ def notify_job(is_debug = False):
         else:
             tn.send(tn.generate_no_event_message("NOTICE")) 
             log.info("업데이트된 내용이 없어 메일발송하지 않았습니다.")
-        db_notice.close()
-    except Exception as e:
-        mail.sendEmail(mail.generate_error_message_with_text(traceback.format_exc()))
-        tn.send(tn.generate_error_message_with_text(traceback.format_exc()))
-        log.error("에러로 인해 메일이 전송되지 않았습니다.")
-        log.write(traceback.format_exc())
-        db_notice.close()
+    except Exception:
+        error_trace = traceback.format_exc()
+        log.error("공지 알림 작업 중 오류가 발생했습니다.")
+        log.write(error_trace)
+        try:
+            mail.sendEmail(mail.generate_error_message_with_text(error_trace), "퍼즐앤드래곤 공지 수집 오류")
+        except Exception as error:
+            log.error(f"공지 오류 메일 발송 실패: {error}")
+        try:
+            tn.send(tn.generate_error_message_with_text(error_trace))
+        except Exception as error:
+            log.error(f"공지 오류 텔레그램 전송 실패: {error}")
+    finally:
+        if db_initialized:
+            try:
+                db_notice.close()
+            except Exception as error:
+                log.error(f"공지 DB 연결 종료 실패: {error}")
 
 
 if __name__ == '__main__':
+    tn.start_telegram_loop()
     notify_job();
-    
