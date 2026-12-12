@@ -28,7 +28,7 @@ def insertEvent(event:Event,is_debug = False):
 
 #단건 조회
 def selectEvent(name,is_debug = False):
-    sql = "SELECT * FROM "+ get_target_table(is_debug) + " WHERE name = %s" 
+    sql = "SELECT name, link, status, start_date, end_date, update_date  FROM "+ get_target_table(is_debug) + " WHERE name = %s" 
     db.execute(get_conn_name(),sql,(name))
     result = db.fetchall(get_conn_name())
     return result   
@@ -36,7 +36,7 @@ def selectEvent(name,is_debug = False):
 
 #다건조회
 def selectEventList(is_debug = False):
-    sql = "SELECT * FROM "+ get_target_table(is_debug)
+    sql = "SELECT name, link, status, start_date, end_date, update_date FROM "+ get_target_table(is_debug)
     db.execute(get_conn_name(),sql)
     result = db.fetchall(get_conn_name())
     return result   
