@@ -22,16 +22,27 @@ def crawling (isDebug = False):
 
 def _read_notice_rows(driver):
     rows = []
+    empty = False
     for row in driver.find_elements(By.CSS_SELECTOR, "#list tbody tr"):
         cells = row.find_elements(By.TAG_NAME, "td")
+        if not cells and row.find_elements(By.TAG_NAME, "th"):
+            continue
         if len(cells) == 1 and cells[0].get_attribute("colspan") not in (None, "1"):
             if cells[0].text.strip().rstrip(".") in {"등록된 게시물이 없습니다", "게시물이 없습니다"}:
-                return ([],)
+                empty = True
+                continue
         if len(cells) < 3:
-            continue
+            return False
         number, title, date = (cell.text.strip() for cell in cells[:3])
-        if number and number.upper() != "NO" and title and date:
-            rows.append([number, " ".join(title.split()), date, row.text])
+        if number.upper().rstrip(".") == "NO":
+            continue
+        if not (number and title and date):
+            return False
+        rows.append([number, " ".join(title.split()), date, row.text])
+
+    # 비어 있다는 안내와 게시물이 동시에 보이면 화면 전환 중이다.
+    if empty:
+        return False if rows else ([],)
     return (rows,) if rows else False
 
 

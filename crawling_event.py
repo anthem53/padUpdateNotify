@@ -4,6 +4,7 @@ from bs4 import BeautifulSoup
 from selenium.webdriver.common.by import By
 import re
 import datetime
+from urllib.parse import urlsplit
 from custom_code.event_code import EventResultCode
 
 
@@ -38,13 +39,20 @@ def load_event_items(driver, url, debug=False):
 
 
 def load_event_body_html(driver, url):
-    """이벤트 페이지의 본문이 준비되면 body 요소의 HTML을 반환한다."""
+    """일반 이벤트는 본문 원문을, 별도 프로모션은 페이지 본문을 기다린다."""
+    is_event_view = urlsplit(url).path.casefold() == "/w/event/view.aspx"
+
     def read_body(session):
+        if is_event_view:
+            # 보안 확인 화면에도 제목이 있으므로 iframe에 표시할 원문을 직접 확인한다.
+            source = session.execute_script("return document.querySelector('textarea#contentSource')?.value")
+            return source if source and source.strip() else False
+
         if session.execute_script("return document.readyState") != "complete":
             return False
         body = session.find_element(By.TAG_NAME, "body")
         title = session.title.casefold()
-        if any(marker in title for marker in ("just a moment", "access denied", "attention required")):
+        if any(marker in title for marker in ("잠시만 기다리십시오", "just a moment", "access denied", "attention required")):
             return False
         content = body.find_elements(By.CSS_SELECTOR, "main, article, #content, #contents, h1, h2")
         if any(element.text.strip() or element.find_elements(By.CSS_SELECTOR, "img[alt]")
@@ -53,7 +61,8 @@ def load_event_body_html(driver, url):
         return False
 
     cr.move(driver, url)
-    return cr.wait_for_content(driver, read_body, stage="이벤트 상세 본문", url=url)
+    return cr.wait_for_content(driver, read_body, stage="이벤트 상세 본문", url=url,
+                               timeout=cr.PAGE_LOAD_TIMEOUT_SECONDS)
 
 
 # returnValue = [title] + [targetUrl] + [startDATE] [endDate] +[updateDate] + [resultCode]
@@ -98,42 +107,71 @@ def crawling(oldEventNameDateMap:dict, exceptionWordList:list = [] ,isDebug = Fa
     log.info("Event Crawling End")
     return result
 
-#실제 crawl 하는 부분. 
-def execute_crawl(driver_instance,title,update_date,targetUrl,resultCode):
-    soup = BeautifulSoup(load_event_body_html(driver_instance, targetUrl), 'html.parser')
-    soupStringList = soup.text.split('\n')
-    p = re.compile('[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]')
-    datetimeList = []
-    for sentence in soupStringList :
-        if sentence == '':
+# 연도가 있는 날짜 안에서 월/일만 다시 추출하지 않는다.
+date_format_list = [r"\d{4}/\d{2}/\d{2}", r"\d{2}/\d{2}"]
+_DATE_TOKEN = re.compile(r"(?<![\d/])(?:" + "|".join(date_format_list) + r")(?![\d/])")
+
+
+def execute_crawl(driver_instance, title, update_date, targetUrl, resultCode):
+    soup = BeautifulSoup(load_event_body_html(driver_instance, targetUrl), "html.parser")
+    period = extract_event_period(soup.get_text(), update_date)
+    return [title, targetUrl, *period, update_date, resultCode]
+
+
+def extract_event_period(text, update_date):
+    """같은 줄에 표시된 기간들을 각각 해석한 뒤 전체 범위를 반환한다."""
+    dates = []
+    for line in text.splitlines():
+        tokens = _DATE_TOKEN.findall(line)
+        if len(tokens) < 2:
             continue
-        dateInfo = p.findall(sentence)
-        if len(dateInfo) >= 2 :
-            datetimeList.extend(dateInfo)
-    print(title)
-    return [title] + [targetUrl] + find_event_period(datetimeList) + [update_date] + [resultCode]
-          
-def find_event_period(periodInfo):
-    if (len(periodInfo) == 0):
-        return [None,None]
-    
-    DATE_FORMAT = "%Y/%m/%d"    
-    startDate = datetime.date(3000,1,1)
-    endDate = datetime.date(1970,1,1)
-    
-    # 시작날 확인
-    for datetimeStr in periodInfo:
+        start, end = find_event_period(tokens, update_date)
+        if start is None:
+            return [None, None]
+        dates.extend((start, end))
+    return [min(dates), max(dates)] if dates else [None, None]
+
+
+def find_event_period(periodInfo, update_date=None):
+    """등록일 또는 명시된 연도를 기준으로 연말을 넘는 기간을 해석한다."""
+    if len(periodInfo) < 2 or len(periodInfo) % 2:
+        return [None, None]
+    if isinstance(update_date, str):
+        update_date = datetime.date.fromisoformat(update_date)
+    reference = update_date or datetime.date.today()
+    dates = []
+    for first, last in zip(periodInfo[::2], periodInfo[1::2]):
+        if not (_DATE_TOKEN.fullmatch(first) and _DATE_TOKEN.fullmatch(last)):
+            return [None, None]
         try:
-            curDate = datetime.datetime.strptime(datetimeStr,DATE_FORMAT).date()
-            if curDate < startDate :
-                startDate = curDate
-            if endDate < curDate :
-                endDate = curDate
-        except Exception:
-            log.error("[crawling_event#find_event_period] 오류 Error 원인 : {0}".format(datetimeStr))
-        
-        
-    return [startDate,endDate]
+            start, end = _resolve_period(first, last, reference)
+        except ValueError:
+            return [None, None]
+        if end < start:
+            return [None, None]
+        dates.extend((start, end))
+    return [min(dates), max(dates)]
+
+
+def _resolve_period(first, last, reference):
+    """연도가 생략된 역순 날짜는 12월에서 1월로 넘어갈 때만 보정한다."""
+    *start_year, sm, sd = map(int, first.split("/"))
+    *end_year, em, ed = map(int, last.split("/"))
+    rollover = sm == 12 and em == 1
+    if start_year:
+        year = start_year[0]
+    elif end_year:
+        year = end_year[0] - int(rollover)
+    elif reference.month == 12 and sm == 1:
+        year = reference.year + 1
+    elif reference.month == 1 and sm == 12:
+        year = reference.year - 1
+    else:
+        year = reference.year
+
+    last_year = end_year[0] if end_year else year + int(rollover)
+    return datetime.date(year, sm, sd), datetime.date(last_year, em, ed)
+
 
 def __crawlingEventTest__():
     with cr.driver_session() as driver_instance:

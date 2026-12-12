@@ -9,7 +9,6 @@ import time
 import traceback
 from scheduler import Scheduler
 from telegram_notify import start_telegram_loop, stop_telegram_loop
-from LJH_SDK.mongo_db import init_mongo
 import mongo_impl
 
 def endFunction(isDebug = False):
@@ -29,8 +28,8 @@ if __name__ == '__main__':
         
     try :
         start_telegram_loop()
-        init_mongo()
-        mongo_impl.set_mongo()
+        if mongo_impl.set_mongo():
+            atexit.register(mongo_impl.close_mongo)
         if len(sys.argv) < 2: 
             # task_notice.notify_job();
             task_event.notify_event_job()
@@ -61,5 +60,3 @@ if __name__ == '__main__':
         log.write(traceback.format_exc())
         stop_telegram_loop()
         quit()
-    
-

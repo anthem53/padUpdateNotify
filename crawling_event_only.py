@@ -1,5 +1,6 @@
 import crawling as cr
-from crawling_event import load_event_body_html, load_event_items
+from crawling_event import load_event_body_html, load_event_items, extract_event_period
+from crawling_event import find_event_period as parse_event_period
 import log
 from bs4 import BeautifulSoup
 import re
@@ -43,57 +44,20 @@ def crawling(exceptionWordList:list = [] ,isDebug = False):
             for elem in result:
                 print(elem)
 
+    if target_urls and not result:
+        raise ValueError("모든 이벤트가 제외어에 해당하여 동기화를 보류합니다.")
     log.info("Event Crawling End")
     return result
 
-#실제 crawl 하는 부분. 
-def execute_crawl(driver_instance,title,update_date,targetUrl):
-    soup = BeautifulSoup(load_event_body_html(driver_instance, targetUrl), 'html.parser')
-    soupStringList = soup.text.split('\n')
-    p1 = re.compile('[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]')
-    p2 = re.compile('[0-9][0-9]/[0-9][0-9]')
-    p_list = [p1,p2]
-    datetimeList = []
-    for sentence in soupStringList :
-        if sentence == '':
-            continue
-        for p in p_list :
-            dateInfo = p.findall(sentence)
-            if len(dateInfo) >= 2 :
-                datetimeList.extend(dateInfo)
-    print(title)
-    return [title] + [targetUrl] + find_event_period(datetimeList) + [update_date]
-          
-def find_event_period(periodInfo):
-    if (len(periodInfo) == 0):
-        return [None,None]
-    
-    current_year = datetime.datetime.now().year
-    DATE_FORMAT = "%Y/%m/%d"
-    DATE_FORMAT2 = "%m/%d"
-    date_format_list = [(DATE_FORMAT,'[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]'), (DATE_FORMAT2,'[0-9][0-9]/[0-9][0-9]')]
-    startDate = datetime.date(3000,1,1)
-    endDate = datetime.date(1970,1,1)
-    
-    # 시작날 확인
-    for datetimeStr in periodInfo:
-        elements = datetimeStr.split("/")
-        
-        try:
-            if len(elements) == 3 :
-                curDate = datetime.datetime.strptime(datetimeStr,DATE_FORMAT).date()
-            elif len(elements) == 2: 
-                curDate = datetime.datetime.strptime(str(current_year)+"/"+datetimeStr,DATE_FORMAT).date()
-            else :
-                raise Exception
-            if curDate < startDate :
-                startDate = curDate
-            if endDate < curDate :
-                endDate = curDate
-        except Exception:
-            log.error("[crawling_event#find_event_period] 오류 Error 원인 : {0}".format(datetimeStr))
-            
-    return [startDate,endDate]
+def execute_crawl(driver_instance, title, update_date, targetUrl):
+    soup = BeautifulSoup(load_event_body_html(driver_instance, targetUrl), "html.parser")
+    period = extract_event_period(soup.get_text(), update_date)
+    return [title, targetUrl, *period, update_date]
+
+
+def find_event_period(periodInfo, update_date=None):
+    return parse_event_period(periodInfo, update_date)
+
 
 def __crawlingEventTest__():
     with cr.driver_session() as driver_instance:

@@ -46,6 +46,14 @@ def init_driver(*, network_logging=False):
 
     service = Service(executable_path=ChromeDriverManager().install())
     driver = webdriver.Chrome(service=service, options = chrome_options)
+    stealth(driver,
+        languages=["en-US", "en"],
+        vendor="Google Inc.",
+        platform="Win32",
+        webgl_vendor="Intel Inc.",
+        renderer="Intel Iris OpenGL Engine",
+        fix_hairline=True,
+        )
     try:
         driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT_SECONDS)
     except Exception:
