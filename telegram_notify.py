@@ -1,6 +1,6 @@
 import telegram
 from telegram.request import HTTPXRequest
-from concurrent.futures import TimeoutError as FutureTimeoutError
+from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from telegram.error import TimedOut, NetworkError
 import configparser
 import asyncio
@@ -8,43 +8,86 @@ import threading
 import log
 from custom_code.event_code import EventTaskResultCode
 
-config = configparser.ConfigParser()
-config.read("telegram.config")
-token = config['information']["token"]
-config_chat_id = config['information']["chat_id"]
+TIMEOUT_SECONDS = 25
+_lock = threading.Lock()
 bot = None
 loop = None
 loop_thread = None
+_stop = None
+config_chat_id = None
 
-def _loop_thread_target():
-    global loop, bot
-    asyncio.set_event_loop(loop)
+
+async def _run_bot(ready):
+    """봇 인증이 완료된 뒤에만 전송을 허용한다."""
+    global bot, loop, _stop, config_chat_id
+    config = configparser.ConfigParser(interpolation=None)
+    config.read("telegram.config", encoding="utf-8-sig")
+    token = config["information"]["token"]
+    config_chat_id = config["information"]["chat_id"]
     request = HTTPXRequest(
         connection_pool_size=5,
-        connect_timeout=40.0,
-        read_timeout=40.0,
-        write_timeout=40.0,
-        pool_timeout=10.0,
+        connect_timeout=TIMEOUT_SECONDS,
+        read_timeout=TIMEOUT_SECONDS,
+        write_timeout=TIMEOUT_SECONDS,
+        pool_timeout=TIMEOUT_SECONDS,
     )
-    log.info("텔레그램 봇이 실행 되었습니다.")
-    bot = telegram.Bot(token, request=request)
-    loop.run_forever()
-    # 여기까지 오면 루프 종료
-    loop.close()
+    try:
+        bot = telegram.Bot(token, request=request)
+        await asyncio.wait_for(bot.initialize(), TIMEOUT_SECONDS)
+        loop = asyncio.get_running_loop()
+        _stop = asyncio.Event()
+        ready.set_result(True)
+        await _stop.wait()
+    finally:
+        if bot is not None:
+            await bot.shutdown()
+        else:
+            await request.shutdown()
+
+
+def _loop_thread_target(ready):
+    try:
+        asyncio.run(_run_bot(ready))
+    except Exception as error:
+        if not ready.done():
+            ready.set_exception(error)
+        else:
+            log.error(f"텔레그램 루프 오류: {type(error).__name__}")
+
+
+def _reset_loop():
+    global loop, loop_thread, bot, _stop, config_chat_id
+    loop = loop_thread = bot = _stop = config_chat_id = None
+
 
 def start_telegram_loop():
-    global loop, loop_thread
-    loop = asyncio.new_event_loop()
-    loop_thread = threading.Thread(target=_loop_thread_target,daemon=True)
-    loop_thread.start()
-    
+    """초기화 성공 여부를 호출자에게 알리고 중복 시작을 방지한다."""
+    global loop_thread
+    with _lock:
+        if loop_thread is not None and loop_thread.is_alive():
+            return loop is not None and loop.is_running()
+        _reset_loop()
+        ready = Future()
+        loop_thread = threading.Thread(target=_loop_thread_target, args=(ready,), daemon=True)
+        try:
+            loop_thread.start()
+            return ready.result()
+        except Exception as error:
+            log.error(f"텔레그램 초기화 실패: {type(error).__name__}")
+            if loop_thread.is_alive():
+                loop_thread.join()
+            _reset_loop()
+            return False
+
+
 def stop_telegram_loop():
-    """프로그램 종료 시 호출"""
-    global loop, loop_thread
-    if loop is not None:
-        loop.call_soon_threadsafe(loop.stop)
-    if loop_thread is not None:
-        loop_thread.join()
+    """전송이 끝난 뒤 봇과 이벤트 루프를 정리한다."""
+    with _lock:
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(_stop.set)
+        if loop_thread is not None:
+            loop_thread.join()
+        _reset_loop()
 
 
 async def test():
@@ -57,19 +100,32 @@ async def send_async(message):
     log.info("텔레그램 봇 채팅이 발송 되었습니다.")
     
 def send(message):
-    global loop 
-    try : 
-        if loop is None :
-            raise RuntimeError("아직 텔레그램 Loop가 초기화 되지 않았습니다.")
-        future = asyncio.run_coroutine_threadsafe(send_async(message), loop)
-        return future.result(timeout=25)
-    except FutureTimeoutError:
-        log.error("텔레그램 전송 future 대기 시간 초과")
-    except (TimedOut, NetworkError) as e:
-        log.error(f"텔레그램 전송 실패: {e}")
-    except Exception as e:
-        log.error(e)
-        return None;
+    """전송 결과를 반환하고 대기 시간이 지나면 예약한 전송을 취소한다."""
+    with _lock:
+        if loop is None or not loop.is_running():
+            log.error("텔레그램 봇이 준비되지 않아 전송하지 못했습니다.")
+            return False
+        try:
+            future = asyncio.run_coroutine_threadsafe(send_async(message), loop)
+            future.result(timeout=TIMEOUT_SECONDS)
+            return True
+        except FutureTimeoutError:
+            future.cancel()
+            log.error("텔레그램 전송 대기 시간 초과")
+        except (TimedOut, NetworkError) as error:
+            log.error(f"텔레그램 네트워크 오류: {type(error).__name__}")
+        except Exception as error:
+            log.error(f"텔레그램 전송 실패: {type(error).__name__}")
+        return False
+
+
+def try_send(make_message):
+    """본문을 생성하지 못하더라도 기존 작업 오류를 보존한다."""
+    try:
+        return send(make_message())
+    except Exception as error:
+        log.error(f"텔레그램 알림 처리 실패: {type(error).__name__}")
+        return False
 
 
 def generate_notice_message(newDatas,title):
@@ -144,7 +200,7 @@ if __name__ == '__main__':
     start_telegram_loop()  # init_bot과 같은 의미라면 이걸 호출
     newDatas = []
     msg = generate_notice_message(newDatas, '퍼즐앤드래곤 신규 업데이트')
-    send(msg)
-    
-    
-    # https://api.telegram.org/bot8600374599:AAEFxEkemzCQjlTADBDZsBwF7MZhN1aQwbk/getUpdates
+    try:
+        send(msg)
+    finally:
+        stop_telegram_loop()

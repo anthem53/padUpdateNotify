@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+import ssl
 import smtplib
 from email.mime.text import MIMEText
 from custom_code.event_code import EventTaskResultCode
@@ -74,66 +76,47 @@ def generate_error_message():
 def generate_custom_message(content:str):
     return MIMEText(content)
 
-# message is MIMEText type
-def sendEmail(message:MIMEText,title='기본 메일 제목'):
-    configInfo = dict()
-    f= open("mail.config",'r')
-    while True:
-        line = f.readline().strip()
-        #print(line)
-        if line =="":
-            break
-        else:
-            parsed = line.split("=")
-            configInfo[parsed[0]] = parsed[1]
+@contextmanager
+def _smtp_session():
+    """접속 점검과 실제 발송에 동일한 인증 절차를 적용한다."""
+    configInfo = {}
+    with open("mail.config", encoding="utf-8-sig") as f:
+        for line in f:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            key, value = line.strip().split("=", 1)
+            configInfo[key.strip()] = value
 
-    
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as smtp:
+        smtp.ehlo()
+        smtp.starttls(context=ssl.create_default_context())
+        smtp.login(configInfo["from"], configInfo["password"])
+        yield smtp, configInfo
 
-    #587포트 및 465포트 존재
-    smtp = smtplib.SMTP('smtp.gmail.com', 587)
-    smtp.ehlo()
-    smtp.starttls()
 
-    #로그인을 통해 지메일 접속
-    smtp.login(configInfo["from"], configInfo["password"])
-
-    #내용을 입력하는 MIMEText => 다른 라이브러리 사용 가능
-    #msg = MIMEText('내용 : 퍼즐앤드래곤 신규 업데이트')
+def sendEmail(message: MIMEText, title="기본 메일 제목"):
     msg = message
-    msg['Subject'] = title
+    msg["Subject"] = title
+    with _smtp_session() as (smtp, configInfo):
+        smtp.sendmail(configInfo["from"], configInfo["to"], msg.as_string())
 
-    #이메일을 보내기 위한 설정(Cc도 가능)
-    smtp.sendmail(configInfo["from"], configInfo['to'], msg.as_string())
 
-    #객체 닫기
-    smtp.quit()
+def try_send(make_message, title):
+    """메일 생성 또는 전송 실패가 다른 채널의 발송을 막지 않도록 한다."""
+    try:
+        sendEmail(make_message(), title)
+    except Exception as error:
+        log.error(f"메일 발송 실패 ({title}): {type(error).__name__}")
+        return False
+    log.info(f"메일 발송 완료 ({title})")
+    return True
+
 
 def sendTest():
-    try :
-        log.info("메일 발송 기본 설정 테스트 시작합니다.")
-        configInfo = dict()
-        f= open("mail.config",'r')
-        while True:
-            line = f.readline().strip()
-            #print(line)
-            if line =="":
-                break
-            else:
-                parsed = line.split("=")
-                configInfo[parsed[0]] = parsed[1]
-
-        #587포트 및 465포트 존재
-        smtp = smtplib.SMTP('smtp.gmail.com', 587)
-        smtp.ehlo()
-        smtp.starttls()
-
-        #로그인을 통해 지메일 접속
-        smtp.login(configInfo["from"], configInfo["password"])
-        smtp.quit()
-        log.info("메일 발송 기본 설정이 정상적입니다.")
-    except Exception:
-        raise Exception
-        
+    log.info("메일 발송 기본 설정 테스트 시작합니다.")
+    with _smtp_session():
+        pass
+    log.info("메일 발송 기본 설정이 정상적입니다.")
 
 
 if __name__ == "__main__":

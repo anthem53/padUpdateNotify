@@ -22,28 +22,27 @@ def notify_job(is_debug = False):
                     db_notice.close()
                 except Exception as error:
                     log.error(f"공지 DB 연결 종료 실패: {error}")
-        if newDatas:
-            log.info("DB 삽입 완료, 메일 전송 전 ")
-            mail.sendEmail(mail.generate_notice_message(newDatas),'퍼즐앤드래곤 신규 업데이트')
-            tn.send(tn.generate_notice_message(newDatas,'퍼즐앤드래곤 신규 업데이트'))
-            log.info("메일 발송 이벤트가 완료 되었습니다.")
-        else:
-            tn.send(tn.generate_no_event_message("NOTICE")) 
-            log.info("업데이트된 내용이 없어 메일발송하지 않았습니다.")
     except Exception:
         error_trace = traceback.format_exc()
         log.error("공지 알림 작업 중 오류가 발생했습니다.")
         log.write(error_trace)
-        try:
-            mail.sendEmail(mail.generate_error_message_with_text(error_trace), "퍼즐앤드래곤 공지 수집 오류")
-        except Exception as error:
-            log.error(f"공지 오류 메일 발송 실패: {error}")
-        try:
-            tn.send(tn.generate_error_message_with_text(error_trace))
-        except Exception as error:
-            log.error(f"공지 오류 텔레그램 전송 실패: {error}")
+        mail.try_send(lambda: mail.generate_error_message_with_text(error_trace), "퍼즐앤드래곤 공지 수집 오류")
+        tn.try_send(lambda: tn.generate_error_message_with_text(error_trace))
+        return False
+
+    if not newDatas:
+        log.info("업데이트된 내용이 없어 메일을 발송하지 않았습니다.")
+        return tn.try_send(lambda: tn.generate_no_event_message("NOTICE"))
+
+    title = "퍼즐앤드래곤 신규 업데이트"
+    mail_sent = mail.try_send(lambda: mail.generate_notice_message(newDatas), title)
+    telegram_sent = tn.try_send(lambda: tn.generate_notice_message(newDatas, title))
+    return mail_sent and telegram_sent
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     tn.start_telegram_loop()
-    notify_job();
+    try:
+        notify_job()
+    finally:
+        tn.stop_telegram_loop()

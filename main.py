@@ -13,7 +13,8 @@ import mongo_impl
 
 def endFunction(isDebug = False):
     if (isDebug == False):
-        mail.sendEmail(mail.generate_custom_message("퍼즐앤드래곤 크롤링 서버가 종료되었습니다."),"퍼즐앤드래곤 크롤링 종료")
+        mail.try_send(lambda: mail.generate_custom_message("퍼즐앤드래곤 크롤링 서버가 종료되었습니다."),
+                      "퍼즐앤드래곤 크롤링 종료")
         log.info("퍼즐앤드래곤 공지 게시판 알림 프로그램이 종료 되었습니다.");
     else :
         pass

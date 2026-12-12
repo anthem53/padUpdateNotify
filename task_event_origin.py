@@ -28,35 +28,28 @@ def notify_event_job(is_debug=False, *, crawler=None):
         finally:
             db_event.close()
 
-        if is_result_empty(result) == False:
-            log.info("변동된 이벤트가 있어 메일 발송을 시작하였습니다.")
-            if is_debug == False:           
-                mail.sendEmail(mail.generate_custom_message(generate_event_message(result)),"퍼즐앤드래곤 이벤트 일정 변경 알림")
-                tn.send(generate_event_message(result))
-                log.info("변동된 이벤트에 대한 메일 발송 완료하였습니다.")
-            else:
-                log.info("디버그 모드로 실행중이라 실제 메일 발송은 하지 않았습니다.")
-                tn.send(generate_event_message(result))
-        else :
-            tn.send(tn.generate_no_event_message("EVENT")) 
-            log.info("변동된 이벤트가 없습니다.")
-            
-        log.info("퍼즐앤드래곤 이벤트 크롤링 작업이 종료되었습니다.")
-        return True
+        message = None if is_result_empty(result) else generate_event_message(result)
     except Exception:
         error_trace = traceback.format_exc()
         log.write(error_trace)
         if not is_debug:
-            try:
-                mail.sendEmail(mail.generate_error_message_with_text(error_trace),
-                               "퍼즐앤드래곤 이벤트 업데이트 감지 에러 발생")
-            except Exception as error:
-                log.error(f"이벤트 오류 메일 발송 실패: {error}")
-            try:
-                tn.send(tn.generate_error_message_with_text(error_trace))
-            except Exception as error:
-                log.error(f"이벤트 오류 텔레그램 전송 실패: {error}")
+            mail.try_send(lambda: mail.generate_error_message_with_text(error_trace),
+                          "퍼즐앤드래곤 이벤트 업데이트 감지 에러 발생")
+            tn.try_send(lambda: tn.generate_error_message_with_text(error_trace))
         return False
+
+    if message is None:
+        log.info("변동된 이벤트가 없습니다.")
+        return tn.try_send(lambda: tn.generate_no_event_message("EVENT"))
+
+    mail_sent = True
+    if is_debug:
+        log.info("디버그 모드로 실행 중이라 메일을 발송하지 않습니다.")
+    else:
+        mail_sent = mail.try_send(lambda: mail.generate_custom_message(message),
+                                  "퍼즐앤드래곤 이벤트 일정 변경 알림")
+    telegram_sent = tn.try_send(lambda: message)
+    return mail_sent and telegram_sent
 
 
 def generate_event_message(result):
@@ -256,4 +249,7 @@ def is_instant_event(start_date, end_date, today=None):
 
 if __name__ == '__main__':
     tn.start_telegram_loop()
-    notify_event_job(is_debug=True)
+    try:
+        notify_event_job(is_debug=True)
+    finally:
+        tn.stop_telegram_loop()
