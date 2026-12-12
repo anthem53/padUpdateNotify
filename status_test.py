@@ -4,30 +4,28 @@ import log
 import socket
 import mail
 
-def execute():
-    try :
-        log.info("서비스 시작 전 설정 테스트 시작합니다.")
-        internetTest()
-        db.dbTest()
-        crawling.crawlTest()
+def execute(*, check_notice=True, is_debug=False):
+    """공통 필수 점검과 채널별 선택 점검을 분리한다."""
+    log.info("서비스 시작 전 점검을 시작합니다.")
+    for stage, check in (("사이트 DNS", internetTest), ("DB 연결", db.dbTest)):
+        try:
+            check()
+        except Exception as error:
+            log.error(f"{stage} 점검 실패: {type(error).__name__}")
+            raise
+
+    crawling.crawlTest(check_notice=check_notice)
+    if not is_debug:
         try:
             mail.sendTest()
         except Exception as error:
             log.error(f"메일 점검 실패, 다른 작업은 계속합니다. ({type(error).__name__})")
-        log.info("서비스 시작 전 설정 테스트 완료")
-    except Exception:
-        log.error("서비스 설정에 에러가 발생하였습니다.")
-        raise
-    
+    log.info("서비스 시작 전 점검 완료")
+
+
 def internetTest():
-    ipaddress = socket.gethostbyname(socket.gethostname())
-    try : 
-        if ipaddress == '127.0.0.1':
-            raise Exception("Disconnect Internet")
-        else:
-            log.info("인터넷이 정상적으로 연결 되었습니다.")
-    except Exception :
-        raise Exception
+    """실제 수집 대상 호스트의 이름 해석 여부를 확인한다."""
+    socket.getaddrinfo("pad.neocyon.com", 443, type=socket.SOCK_STREAM)
 
 
 if __name__ == "__main__":

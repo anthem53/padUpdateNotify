@@ -7,9 +7,11 @@ import task_event_origin
 import telegram_notify as tn
 
 
-def notify_event_job(is_debug=False):
+def notify_event_job(is_debug=False, *, send_notifications=True):
     """브라우저를 분리해 수집한 결과를 기존 이벤트 동기화 및 알림 작업에 전달한다."""
-    return task_event_origin.notify_event_job(is_debug, crawler=crawl_events)
+    return task_event_origin.notify_event_job(
+        is_debug, crawler=crawl_events, send_notifications=send_notifications
+    )
 
 
 def crawl_events(exception_words, is_debug=False):

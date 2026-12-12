@@ -11,8 +11,9 @@ from custom_code.event_code import EventResultCode, EventTaskResultCode , EventS
 from model.event import Event
 
 
-def notify_event_job(is_debug=False, *, crawler=None):
+def notify_event_job(is_debug=False, *, crawler=None, send_notifications=True):
     """수집 방식에 관계없이 동기화와 알림을 처리하고 작업 성공 여부를 반환한다."""
+    stage = "수집"
     try:
         log.info("퍼즐앤드래곤 이벤트 크롤링이 시작되었습니다.")
         exception_word_list = load_exception_word_config()
@@ -20,23 +21,33 @@ def notify_event_job(is_debug=False, *, crawler=None):
             crawler = crawling_event_only.crawling
         crawled_event_list = crawler(exception_word_list, is_debug)
 
+        stage = "DB 연결"
         db_event.init()
         try:
             with db.transaction(db_event.get_conn_name()):
+                stage = "DB 동기화"
                 add_set, update_set, delete_set = sync_crawl_event(is_debug, crawled_event_list)
+                stage = "상태 판정"
                 result = classify_event(add_set, update_set, delete_set, is_debug)
+                stage = "DB 커밋"
         finally:
             db_event.close()
 
+        stage = "알림 본문 생성"
         message = None if is_result_empty(result) else generate_event_message(result)
-    except Exception:
-        error_trace = traceback.format_exc()
+    except Exception as error:
+        log.error(f"이벤트 {stage} 실패: {type(error).__name__}")
+        error_trace = log.redact(traceback.format_exc())
         log.write(error_trace)
-        if not is_debug:
+        if send_notifications and not is_debug:
             mail.try_send(lambda: mail.generate_error_message_with_text(error_trace),
                           "퍼즐앤드래곤 이벤트 업데이트 감지 에러 발생")
             tn.try_send(lambda: tn.generate_error_message_with_text(error_trace))
         return False
+
+    if not send_notifications:
+        log.debug("이벤트 동기화 완료 (알림 발송 생략)")
+        return True
 
     if message is None:
         log.info("변동된 이벤트가 없습니다.")

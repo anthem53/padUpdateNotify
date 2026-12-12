@@ -146,12 +146,19 @@ def driver_session(*, network_logging=False):
         quit(session)
 
 
-def crawlTest():
-    log.info("Crawling 연결 테스트 시작 합니다.")
+def crawlTest(*, check_notice=True):
+    """드라이버 초기화는 필수지만 공지 접근 실패는 이벤트 실행을 막지 않는다."""
     try:
-        with driver_session():
-            pass
-        log.info("Crawling 연결이 정상적입니다.")
+        with driver_session(network_logging=check_notice) as driver:
+            log.info("브라우저 초기화 완료")
+            if check_notice:
+                from crawling_notice import load_notice_rows
+
+                try:
+                    rows = load_notice_rows(driver)
+                    log.info(f"공지 목록 접근 확인 ({len(rows)}건)")
+                except Exception as error:
+                    log.error(f"공지 목록 점검 실패, 예약 시 다시 조회합니다. ({type(error).__name__})")
     except Exception as error:
-        log.error(f"Crawling 연결 실패, 오류: {error}")
+        log.error(f"브라우저 시작 또는 종료 실패: {type(error).__name__}")
         raise
