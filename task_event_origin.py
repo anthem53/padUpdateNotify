@@ -11,11 +11,14 @@ from custom_code.event_code import EventResultCode, EventTaskResultCode , EventS
 from model.event import Event
 
 
-def notify_event_job(is_debug = False):
+def notify_event_job(is_debug=False, *, crawler=None):
+    """수집 방식에 관계없이 동기화와 알림을 처리하고 작업 성공 여부를 반환한다."""
     try:
         log.info("퍼즐앤드래곤 이벤트 크롤링이 시작되었습니다.")
         exception_word_list = load_exception_word_config()
-        crawled_event_list = crawling_event_only.crawling(exception_word_list)
+        if crawler is None:
+            crawler = crawling_event_only.crawling
+        crawled_event_list = crawler(exception_word_list, is_debug)
 
         db_event.init()
         try:
@@ -39,6 +42,7 @@ def notify_event_job(is_debug = False):
             log.info("변동된 이벤트가 없습니다.")
             
         log.info("퍼즐앤드래곤 이벤트 크롤링 작업이 종료되었습니다.")
+        return True
     except Exception:
         error_trace = traceback.format_exc()
         log.write(error_trace)
@@ -52,6 +56,7 @@ def notify_event_job(is_debug = False):
                 tn.send(tn.generate_error_message_with_text(error_trace))
             except Exception as error:
                 log.error(f"이벤트 오류 텔레그램 전송 실패: {error}")
+        return False
 
 
 def generate_event_message(result):

@@ -1,6 +1,6 @@
 import sys
 import task_notice
-import task_event
+import task_event_v2
 import atexit
 import log
 import mail
@@ -32,8 +32,8 @@ if __name__ == '__main__':
             atexit.register(mongo_impl.close_mongo)
         if len(sys.argv) < 2: 
             # task_notice.notify_job();
-            task_event.notify_event_job()
-            mongo_impl.insert_log("퍼즐앤드래곤 크롤링이 완료 되었습니다.")
+            if task_event_v2.notify_event_job():
+                mongo_impl.insert_log("퍼즐앤드래곤 크롤링이 완료 되었습니다.")
         else :
             isDebug = False
             if len(sys.argv) == 3: 
@@ -42,7 +42,7 @@ if __name__ == '__main__':
             atexit.register(lambda : endFunction(isDebug))
             scheduleWorker = Scheduler(isDebug)
             scheduleWorker.setScheduleTask("공지 크롤링",task_notice.notify_job,"18:00")
-            scheduleWorker.setScheduleTask("이벤트 크롤링",task_event.notify_event_job,"18:00")
+            scheduleWorker.setScheduleTask("이벤트 크롤링", task_event_v2.notify_event_job, "18:00")
             scheduleWorker.start()
             
             #메인 thread에서 Keyboard Interrupt 발생시 스케쥴러도 종료할 수 있도록 처리.
