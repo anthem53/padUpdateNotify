@@ -1,3 +1,4 @@
+import db
 import mail
 import crawling_event_only
 import db_event
@@ -13,16 +14,17 @@ from model.event import Event
 def notify_event_job(is_debug = False):
     try:
         log.info("퍼즐앤드래곤 이벤트 크롤링이 시작되었습니다.")
+        exception_word_list = load_exception_word_config()
+        crawled_event_list = crawling_event_only.crawling(exception_word_list)
+
         db_event.init()
-        
-        # 크롤링해서 현황을 저장. 순수 데이터 존재 여부를 통해 추가/수정/삭제 결징 및 진행.
-        add_set, update_set, delete_set = sync_crawl_event(is_debug)
-        
-        
-        # 크롤링한 결과를 바탕으로 DB 다시 조회해서 각 이벤트별로 메일 발송 여부에 대한 최종 결과 산출
-        result = classify_event(add_set, update_set, delete_set,is_debug)
-            
-        # 알림 결과에 따
+        try:
+            with db.transaction(db_event.get_conn_name()):
+                add_set, update_set, delete_set = sync_crawl_event(is_debug, crawled_event_list)
+                result = classify_event(add_set, update_set, delete_set, is_debug)
+        finally:
+            db_event.close()
+
         if is_result_empty(result) == False:
             log.info("변동된 이벤트가 있어 메일 발송을 시작하였습니다.")
             if is_debug == False:           
@@ -36,16 +38,21 @@ def notify_event_job(is_debug = False):
             tn.send(tn.generate_no_event_message("EVENT")) 
             log.info("변동된 이벤트가 없습니다.")
             
-        db_event.close()
         log.info("퍼즐앤드래곤 이벤트 크롤링 작업이 종료되었습니다.")
-    except Exception as e:
-        if is_debug == False:
-            mail.sendEmail(mail.generate_error_message_with_text(traceback.format_exc()),"퍼즐앤드래곤 이벤트 업데이트 감지 에러 발생")
-            tn.send(tn.generate_error_message_with_text(traceback.format_exc()))
-            log.error("에러로 인해 메일이 전송되지 않았습니다.")
-        else: pass
-        log.write(traceback.format_exc())
-        db_event.close()
+    except Exception:
+        error_trace = traceback.format_exc()
+        log.write(error_trace)
+        if not is_debug:
+            try:
+                mail.sendEmail(mail.generate_error_message_with_text(error_trace),
+                               "퍼즐앤드래곤 이벤트 업데이트 감지 에러 발생")
+            except Exception as error:
+                log.error(f"이벤트 오류 메일 발송 실패: {error}")
+            try:
+                tn.send(tn.generate_error_message_with_text(error_trace))
+            except Exception as error:
+                log.error(f"이벤트 오류 텔레그램 전송 실패: {error}")
+
 
 def generate_event_message(result):
     msg = "일정이 변경된 이벤트 리스트\n\n\n"
@@ -87,15 +94,12 @@ def generate_event_message(result):
     msg += "\n\n\n 퍼즐앤드래곤 공식 홈페이지 이벤트 사이트 : https://pad.neocyon.com/W/event/list.aspx"   
     return msg
 
-def sync_crawl_event(is_debug=False):
+def sync_crawl_event(is_debug=False, crawled_event_list=None):
+    if crawled_event_list is None:
+        crawled_event_list = crawling_event_only.crawling(load_exception_word_config())
+
     # 기존 DB에 있는 event의 이름 목록 조회
     old_event_name_date_map = db_event.select_event_name_date_map(is_debug)
-    
-    # 제목에 정해놓은 단어가 있으면 크롤링 대상에서 제거 진행.
-    exception_word_list = load_exception_word_config()
-    
-    # event 크롤링 
-    crawled_event_list = crawling_event_only.crawling(exception_word_list) 
     #crawled_event_list = [['서비스 12주년 기념 스페셜 세트 판매!', 'https://pad.neocyon.com/W/event/view.aspx?id=2235', datetime.date(2024, 12, 16), datetime.date(2025, 1, 12)], ['대감사제! 앙케이트 슈퍼 갓 페스티벌 개최 결정!', 'None', 'None', 'None'], ['레어 에그 ~트리 카니발~', 'None', 'None', 'None'], ['그라비티 네오싸이언 설문조사', 'https://pad.neocyon.com/Poll.aspx?PollGroupSeq=206', None, None], ['겅호 콜라보 외전 캐릭터가 기간한정으로 등장!', 'None', 'None', 'None'], ['서비스 12주년 기념 이벤트!', 'None', 'None', 'None'], ['퍼즐앤드래곤 대감사제', 'None', 'None', 'None'], ['[마법석 100개+대감사제 세트 [12월]] 판매!', 'None', 'None', 'None'], ['[대감사제 스페셜 세트] 판매!', 'None', 'None', 'None']]
 
 

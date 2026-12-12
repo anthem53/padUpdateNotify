@@ -7,6 +7,16 @@ def init():
 def close ():
     db.close(getConnName())
 
+def refresh(rawDatas):
+    """신규 공지가 있을 때만 기존 목록 전체를 교체한다."""
+    with db.transaction(getConnName()):
+        newDatas = getNewDatas(rawDatas)
+        if newDatas:
+            clearData()
+            insertRawDatas(rawDatas)
+    return newDatas
+
+
 # 중복 되지 않은 항목만 추출
 def getNewDatas(rawDatas):
 
@@ -24,8 +34,14 @@ def getNewDatas(rawDatas):
 def insertRawDatas(rawDatas):
     log.info("Start Inserting Crawled data to DB")    
     
-    for id, title, data, originText in rawDatas:
-        insertData(id,title,data,originText)
+    # 복합 기본키가 같은 행은 DB의 문자열 비교 기준에 따라 첫 행을 유지한다.
+    sql = """
+        INSERT INTO notify (id, title, date, origin)
+             VALUES (%s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE id = id
+    """
+    for row in rawDatas:
+        db.execute(getConnName(), sql, tuple(row))
 
     log.info("Complete Insert Data to DB")
 

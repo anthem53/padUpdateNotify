@@ -14,7 +14,7 @@ def close ():
 
 def existEvent(eventName ,is_debug = False):
     sql = "SELECT 1 FROM "+ get_target_table(is_debug) + " WHERE name = %s"
-    db.execute(get_conn_name(),sql,(eventName))
+    db.execute(get_conn_name(),sql,(eventName,))
     result = db.fetchall(get_conn_name())
     return len(result) > 0
 
@@ -29,7 +29,7 @@ def insertEvent(event:Event,is_debug = False):
 #단건 조회
 def selectEvent(name,is_debug = False):
     sql = "SELECT name, link, status, start_date, end_date, update_date  FROM "+ get_target_table(is_debug) + " WHERE name = %s" 
-    db.execute(get_conn_name(),sql,(name))
+    db.execute(get_conn_name(),sql,(name,))
     result = db.fetchall(get_conn_name())
     return result   
 
@@ -55,14 +55,15 @@ def select_event_name_date_map(is_debug = False):
     result = db.fetchall(get_conn_name())
     resultMap = dict()
     for elem in result:
-        resultMap[elem[0]] = elem[1].strftime("%Y-%m-%d")
+        resultMap[elem[0]] = elem[1].strftime("%Y-%m-%d") if elem[1] else None
     return resultMap
 
 
 #오픈중인 이벤트
 def isOpenEvent(name,startDate,endDate,is_debug = False):
-    sql = "SELECT 1 FROM "+ get_target_table(is_debug) + " WHERE name = '%s' AND startDate >= '%s' AND endDate <='%s'" % (name,startDate, endDate)
-    db.execute(get_conn_name(),sql)
+    table = get_target_table(is_debug)
+    sql = f"SELECT 1 FROM {table} WHERE name = %s AND start_date >= %s AND end_date <= %s"
+    db.execute(get_conn_name(), sql, (name, startDate, endDate))
     result = db.fetchall(get_conn_name())
     return len(result) > 0
 
@@ -106,15 +107,17 @@ def update_event_v3(name, link=None,status=None,start_date=None, end_date=None,u
 
 #이벤트 status 수정
 def updateEventStatus(name, status,is_debug = False):
-    sql = "UPDATE "+ get_target_table(is_debug) + " SET status = '%s' WHERE name = '%s'" % (str(status), name)
-    db.execute(get_conn_name(),sql)
+    table = get_target_table(is_debug)
+    sql = f"UPDATE {table} SET status = %s WHERE name = %s"
+    db.execute(get_conn_name(), sql, (str(status), name))
     
 
 #이벤트 삭제
 def deleteEvent(name,is_debug = False):
     log.info("delete event [%s]" % (name))
-    sql = "DELETE FROM "+ get_target_table(is_debug) + " WHERE name = '%s'" %(name)
-    db.execute(get_conn_name(),sql)
+    table = get_target_table(is_debug)
+    sql = f"DELETE FROM {table} WHERE name = %s"
+    db.execute(get_conn_name(), sql, (name,))
 
 # target Table 이름
 def get_target_table (is_debug):
